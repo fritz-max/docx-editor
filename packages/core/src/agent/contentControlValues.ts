@@ -12,7 +12,7 @@
  * same capture-and-replay contract used everywhere else for SDTs.
  */
 
-import type { Document, BlockContent, SdtProperties, Run } from '../types/document';
+import type { Document, BlockContent, InlineSdt, SdtProperties, Run } from '../types/document';
 import {
   ContentControlNotFoundError,
   ContentControlLockedError,
@@ -20,11 +20,10 @@ import {
   isContentLocked,
   isDataBound,
   clearShowingPlaceholderXml,
-  applyToFirst,
-  rebuild,
+  matchesFilter,
   type ContentControlFilter,
-  type ControlOp,
 } from './contentControls';
+import { locateFirstControl, applyAtLocation } from './sdtMutate';
 
 /** A typed value to apply to a content control. */
 export type ContentControlValue =
@@ -242,18 +241,35 @@ export function setContentControlValue(
   value: ContentControlValue,
   options: { force?: boolean } = {}
 ): Document {
-  const state = { done: false };
-  const op: ControlOp = (control) => {
-    if (!options.force && isContentLocked(control.properties.lock)) {
-      throw new ContentControlLockedError(control.properties.lock, 'edit');
-    }
-    if (!options.force && isDataBound(control.properties)) {
-      throw new ContentControlBoundError();
-    }
-    const { properties, content } = applyContentControlValue(control.properties, value);
-    return [{ ...control, properties, content }];
-  };
-  const content = applyToFirst(doc.package.document.content, filter, op, state);
-  if (!state.done) throw new ContentControlNotFoundError(filter);
-  return rebuild(doc, content);
+  const located = locateFirstControl(doc, (c) => matchesFilter(c.node.properties, filter));
+  if (!located) throw new ContentControlNotFoundError(filter);
+  const props = located.control.node.properties;
+  if (!options.force && isContentLocked(props.lock)) {
+    throw new ContentControlLockedError(props.lock, 'edit');
+  }
+  if (!options.force && isDataBound(props)) {
+    throw new ContentControlBoundError();
+  }
+  const { properties, content } = applyContentControlValue(props, value);
+  if (located.control.kind === 'inline') {
+    return applyAtLocation(doc, located.location, {
+      inline: (control) => [{ ...control, properties, content: projectValueToInline(content) }],
+    });
+  }
+  return applyAtLocation(doc, located.location, {
+    block: (control) => [{ ...control, properties, content }],
+  });
+}
+
+/**
+ * Project the single-paragraph display content {@link applyContentControlValue}
+ * produces onto inline runs, for setting a typed value on an inline control.
+ * Mirrors the editor's inline value path so headless and PM agree.
+ */
+function projectValueToInline(content: BlockContent[]): InlineSdt['content'] {
+  const para = content.find(
+    (b): b is Extract<BlockContent, { type: 'paragraph' }> => b.type === 'paragraph'
+  );
+  if (!para) return [];
+  return para.content.filter((r): r is Run => r.type === 'run');
 }

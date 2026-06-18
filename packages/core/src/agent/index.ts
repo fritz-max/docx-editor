@@ -103,19 +103,25 @@ export {
   DEFAULT_AI_ACTIONS,
 } from '../types/agentApi';
 
-// Content-control (SDT) addressing — discover and edit block controls by tag.
+// Content-control (SDT) addressing — discover and edit block AND inline controls
+// by tag, anywhere in the document (body, table cells, headers/footers).
 export {
   findContentControls,
   findContentControl,
   getContentControlText,
   setContentControlContent,
   removeContentControl,
+  matchesFilter,
   ContentControlNotFoundError,
   ContentControlLockedError,
   ContentControlTypeError,
   ContentControlBoundError,
   type ContentControlFilter,
   type ContentControlInfo,
+  type FindContentControlsOptions,
+  type ControlLocation,
+  type ControlRegion,
+  type LocationStep,
 } from './contentControls';
 export {
   setContentControlValue,
@@ -123,6 +129,25 @@ export {
   ContentControlValueError,
   type ContentControlValue,
 } from './contentControlValues';
+// Template creation: wrap placeholder text in new inline content controls.
+export {
+  wrapMatchesInContentControls,
+  mapParagraphsInDoc,
+  WrapRangeError,
+  type WrapProps,
+  type WrapMatch,
+  type WrapMatchesOptions,
+  type RangeMatcher,
+} from './wrapContentControl';
+export { wrapRangeInParagraph } from './paragraphTextRange';
+export {
+  walkControls,
+  walkAllControls,
+  getInlineControlText,
+  type WalkVisit,
+  type WalkControl,
+} from './sdtWalk';
+export { locateFirstControl, applyAtLocation } from './sdtMutate';
 export {
   addRepeatingSectionItem,
   removeRepeatingSectionItem,

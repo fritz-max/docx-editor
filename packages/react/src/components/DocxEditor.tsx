@@ -84,6 +84,7 @@ import {
   createStyleResolver,
   type TableContextInfo,
   type PMContentControl,
+  type WrapSelectionProps,
 } from '@eigenpal/docx-editor-core/prosemirror';
 import type { ContentControlFilter, ContentControlValue } from '@eigenpal/docx-editor-core/agent';
 import {
@@ -500,8 +501,10 @@ export interface DocxEditorRef {
   scrollToContentControl: (filter: ContentControlFilter) => boolean;
   /**
    * Replace the content of the first control matching `filter` with `text`
-   * (newlines become paragraphs). Returns false if no match. Throws if the
-   * control is content-locked unless `{ force: true }`.
+   * (in a block control newlines become paragraphs; in an inline control they
+   * become hard breaks). Finds block AND inline controls, including those inside
+   * table cells. Returns false if no match. Throws if the control is
+   * content-locked unless `{ force: true }`.
    */
   setContentControlContent: (
     filter: ContentControlFilter,
@@ -509,14 +512,23 @@ export interface DocxEditorRef {
     options?: { force?: boolean }
   ) => boolean;
   /**
-   * Remove the first control matching `filter`. With `{ keepContent: true }`
-   * the inner blocks are unwrapped in place. Returns false if no match. Throws
-   * if the control is deletion-locked unless `{ force: true }`.
+   * Remove the first control matching `filter` (block or inline, anywhere). With
+   * `{ keepContent: true }` the inner content is unwrapped in place. Returns
+   * false if no match. Throws if the control is deletion-locked unless
+   * `{ force: true }`.
    */
   removeContentControl: (
     filter: ContentControlFilter,
     options?: { force?: boolean; keepContent?: boolean }
   ) => boolean;
+  /**
+   * Wrap the current (non-empty, single-paragraph) selection in a new inline
+   * content control carrying `props` (tag/alias/type). The editor-side
+   * template-authoring action — turn selected placeholder text into a fillable
+   * field. Returns false if there is no editable selection or it spans block
+   * boundaries.
+   */
+  wrapSelectionInContentControl: (props?: WrapSelectionProps) => boolean;
   /**
    * Set a typed value on the first control matching `filter`: a dropdown
    * selection (`{ kind: 'dropdown', value }`), checkbox (`{ kind: 'checkbox',

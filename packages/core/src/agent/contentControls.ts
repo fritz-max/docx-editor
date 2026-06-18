@@ -20,11 +20,25 @@ import type {
   DocumentBody,
   BlockContent,
   BlockSdt,
+  InlineSdt,
+  Run,
+  RunContent,
   SdtType,
   SdtProperties,
   SdtDataBinding,
 } from '../types/document';
 import { getParagraphText, getTableText } from './text-utils';
+import {
+  walkAllControls,
+  getInlineControlText,
+  bodyBlockPath,
+  type ControlLocation,
+  type ControlRegion,
+  type WalkVisit,
+} from './sdtWalk';
+import { locateFirstControl, applyAtLocation } from './sdtMutate';
+
+export type { ControlLocation, ControlRegion, LocationStep } from './sdtWalk';
 
 /** Filter for {@link findContentControls}. All provided fields must match (AND). */
 export interface ContentControlFilter {
@@ -64,19 +78,23 @@ export interface ContentControlInfo {
   dataBinding?: SdtDataBinding;
   /** Plain text of the control's content (paragraphs/tables/nested controls flattened). */
   text: string;
+  /** True for an inline (run-level) control, false for a block-level control. */
+  inline: boolean;
   /**
-   * Block-index path from the document body to this control. Top-level
-   * controls are `[i]`; a control nested inside the i-th body block's content
-   * is `[i, j]`, and so on. Stable address for a follow-up edit.
+   * Structured, unambiguous address across body/headers/footers/tables/inline.
+   * This is the address mutators replay to edit exactly this control.
    */
-  path: number[];
-  /** Nesting depth (0 = direct child of the body). */
+  location: ControlLocation;
+  /**
+   * Back-compat block-index path from the document body to this control.
+   * Top-level controls are `[i]`; a control nested inside the i-th body block's
+   * content is `[i, j]`, and so on. Present ONLY for body controls reachable by
+   * pure block indices (the set the original API discovered); `undefined` for
+   * inline, in-cell, or header/footer controls — use {@link location} instead.
+   */
+  path?: number[];
+  /** Nesting depth (0 = direct child of the body / not inside another control). */
   depth: number;
-}
-
-/** Narrow a {@link Document} or {@link DocumentBody} to its block list. */
-function bodyOf(input: Document | DocumentBody): DocumentBody {
-  return 'package' in input ? input.package.document : input;
 }
 
 /** Plain text of a control's content, descending into tables and nested SDTs. */
@@ -102,8 +120,17 @@ function matches(props: SdtProperties, filter: ContentControlFilter): boolean {
   return true;
 }
 
-function infoOf(control: BlockSdt, path: number[]): ContentControlInfo {
-  const p = control.properties;
+/** Public predicate: do a control's properties satisfy a {@link ContentControlFilter}? */
+export function matchesFilter(props: SdtProperties, filter: ContentControlFilter): boolean {
+  return matches(props, filter);
+}
+
+function infoOf(visit: WalkVisit): ContentControlInfo {
+  const p = visit.control.node.properties;
+  const text =
+    visit.control.kind === 'block'
+      ? getContentControlText(visit.control.node)
+      : getInlineControlText(visit.control.node);
   return {
     tag: p.tag,
     alias: p.alias,
@@ -116,39 +143,53 @@ function infoOf(control: BlockSdt, path: number[]): ContentControlInfo {
     checked: p.checked,
     dateFormat: p.dateFormat,
     dataBinding: p.dataBinding,
-    text: getContentControlText(control),
-    path,
-    depth: path.length - 1,
+    text,
+    inline: visit.control.kind === 'inline',
+    location: visit.location,
+    path: bodyBlockPath(visit.location),
+    depth: visit.depth,
   };
 }
 
+/** Options narrowing which content trees {@link findContentControls} searches. */
+export interface FindContentControlsOptions {
+  /** Include inline (run-level) controls. Default `true`. */
+  includeInline?: boolean;
+  /**
+   * Include controls in header/footer parts (only meaningful when a full
+   * {@link Document} is passed). Default `true`.
+   */
+  includeHeadersFooters?: boolean;
+  /** Restrict the search to a single region (body, or a header/footer rId). */
+  region?: ControlRegion;
+}
+
 /**
- * Find every block-level content control in the document, optionally filtered
- * by tag/alias/id/type. Results are in document order; nested controls follow
- * their parent. Searches the body and controls nested inside controls. Table
- * cells are not searched (the current model/parser does not surface cell-level
- * controls), and headers/footers live in a separate content tree.
+ * Find every content control in the document, optionally filtered by
+ * tag/alias/id/type. Results are in document order; nested controls follow
+ * their parent.
+ *
+ * Searches the whole document by default: block-level **and** inline controls,
+ * including controls inside table cells and inside header/footer parts. Use
+ * {@link FindContentControlsOptions} to narrow the search. Primary addressing is
+ * tag/alias/id-based and works regardless of where a control lives; each result
+ * also carries a structured {@link ContentControlInfo.location} for mutation.
  */
 export function findContentControls(
   input: Document | DocumentBody,
-  filter: ContentControlFilter = {}
+  filter: ContentControlFilter = {},
+  options: FindContentControlsOptions = {}
 ): ContentControlInfo[] {
+  const includeInline = options.includeInline !== false;
   const out: ContentControlInfo[] = [];
-
-  // Controls live at body level or nested inside other controls; a table cell
-  // cannot hold one in this model, so we only recurse through blockSdt content.
-  const walk = (blocks: BlockContent[], parentPath: number[]): void => {
-    for (let i = 0; i < blocks.length; i++) {
-      const block = blocks[i];
-      if (block.type === 'blockSdt') {
-        const path = [...parentPath, i];
-        if (matches(block.properties, filter)) out.push(infoOf(block, path));
-        walk(block.content, path); // nested controls
-      }
-    }
-  };
-
-  walk(bodyOf(input).content, []);
+  walkAllControls(
+    input,
+    (visit) => {
+      if (!includeInline && visit.control.kind === 'inline') return;
+      if (matches(visit.control.node.properties, filter)) out.push(infoOf(visit));
+    },
+    { includeHeadersFooters: options.includeHeadersFooters, region: options.region }
+  );
   return out;
 }
 
@@ -296,6 +337,27 @@ function toBlocks(
   return replacement.split('\n').map(paragraph);
 }
 
+/** A run carrying `text`, with `\n` turned into line breaks (inline can't hold paragraphs). */
+function runFromString(text: string): Run {
+  const content: RunContent[] = [];
+  text.split('\n').forEach((seg, i) => {
+    if (i > 0) content.push({ type: 'break' });
+    if (seg) content.push({ type: 'text', text: seg, preserveSpace: true });
+  });
+  return { type: 'run', content };
+}
+
+/**
+ * Coerce a replacement into inline content for an inline control. A string
+ * becomes a single run (newlines → breaks; an inline control cannot hold
+ * paragraphs). Block input is flattened to its text, since blocks can't live
+ * inside a run-level control.
+ */
+function toInlineContent(replacement: string | BlockContent[]): InlineSdt['content'] {
+  const text = typeof replacement === 'string' ? replacement : blocksText(replacement);
+  return [runFromString(text)];
+}
+
 export type ControlOp = (control: BlockSdt) => BlockContent[];
 
 /**
@@ -366,29 +428,35 @@ export function setContentControlContent(
   replacement: string | BlockContent[],
   options: { force?: boolean } = {}
 ): Document {
-  const state = { done: false };
-  const op: ControlOp = (control) => {
-    const props = control.properties;
-    if (!options.force && isContentLocked(props.lock)) {
-      throw new ContentControlLockedError(props.lock, 'edit');
-    }
-    if (!options.force && !isTextReplaceable(props.sdtType)) {
-      throw new ContentControlTypeError(props.sdtType);
-    }
-    if (!options.force && isDataBound(props)) {
-      throw new ContentControlBoundError();
-    }
-    return [
+  const located = locateFirstControl(doc, (c) => matches(c.node.properties, filter));
+  if (!located) throw new ContentControlNotFoundError(filter);
+  const props = located.control.node.properties;
+  if (!options.force && isContentLocked(props.lock)) {
+    throw new ContentControlLockedError(props.lock, 'edit');
+  }
+  if (!options.force && !isTextReplaceable(props.sdtType)) {
+    throw new ContentControlTypeError(props.sdtType);
+  }
+  if (!options.force && isDataBound(props)) {
+    throw new ContentControlBoundError();
+  }
+  const nextProps = propsAfterContentWrite(props);
+  if (located.control.kind === 'inline') {
+    return applyAtLocation(doc, located.location, {
+      inline: (control) => [
+        { ...control, properties: nextProps, content: toInlineContent(replacement) },
+      ],
+    });
+  }
+  return applyAtLocation(doc, located.location, {
+    block: (control) => [
       {
         ...control,
-        properties: propsAfterContentWrite(props),
+        properties: nextProps,
         content: toBlocks(replacement, { singleParagraph: props.sdtType === 'plainText' }),
       },
-    ];
-  };
-  const content = applyToFirst(doc.package.document.content, filter, op, state);
-  if (!state.done) throw new ContentControlNotFoundError(filter);
-  return rebuild(doc, content);
+    ],
+  });
 }
 
 /**
@@ -408,20 +476,27 @@ export function removeContentControl(
   filter: ContentControlFilter,
   options: { force?: boolean; keepContent?: boolean } = {}
 ): Document {
-  const state = { done: false };
-  const op: ControlOp = (control) => {
-    if (!options.force && isDeletionLocked(control.properties.lock)) {
-      throw new ContentControlLockedError(control.properties.lock, 'remove');
-    }
-    if (options.keepContent && !options.force && hasRepeatingSection(control.properties)) {
-      throw new ContentControlLockedError(control.properties.lock, 'remove');
-    }
-    return options.keepContent ? control.content : [];
-  };
-  const content = applyToFirst(doc.package.document.content, filter, op, state);
-  if (!state.done) throw new ContentControlNotFoundError(filter);
+  const located = locateFirstControl(doc, (c) => matches(c.node.properties, filter));
+  if (!located) throw new ContentControlNotFoundError(filter);
+  const props = located.control.node.properties;
+  if (!options.force && isDeletionLocked(props.lock)) {
+    throw new ContentControlLockedError(props.lock, 'remove');
+  }
+  if (options.keepContent && !options.force && hasRepeatingSection(props)) {
+    throw new ContentControlLockedError(props.lock, 'remove');
+  }
+  const result =
+    located.control.kind === 'inline'
+      ? applyAtLocation(doc, located.location, {
+          inline: (control) => (options.keepContent ? control.content : []),
+        })
+      : applyAtLocation(doc, located.location, {
+          block: (control) => (options.keepContent ? control.content : []),
+        });
   // Never leave a structurally empty body (matches the live-editor path, which
   // auto-fills a paragraph). An empty <w:body> is invalid for Word consumers.
-  const safe = content.length > 0 ? content : [{ type: 'paragraph' as const, content: [] }];
-  return rebuild(doc, safe);
+  if (result.package.document.content.length === 0) {
+    return rebuild(result, [{ type: 'paragraph', content: [] }]);
+  }
+  return result;
 }

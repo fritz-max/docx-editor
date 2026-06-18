@@ -19,7 +19,7 @@ import type { FontOption } from '@eigenpal/docx-editor-core/utils/fontOptions';
 import type { FontDefinition } from '@eigenpal/docx-editor-core/utils';
 import type { StyleValue, VNodeChild } from 'vue';
 import type { EditorRefLike } from '@eigenpal/docx-editor-agents/bridge';
-import type { PMContentControl } from '@eigenpal/docx-editor-core/prosemirror';
+import type { PMContentControl, WrapSelectionProps } from '@eigenpal/docx-editor-core/prosemirror';
 import type { ContentControlFilter, ContentControlValue } from '@eigenpal/docx-editor-core/agent';
 import type { Translations } from '@eigenpal/docx-editor-i18n';
 
@@ -189,25 +189,34 @@ export type DocxEditorRef = EditorRefLike & {
   loadDocumentBuffer(buffer: DocxInput): Promise<void>;
   /** Tear down the editor (destroys the PM view + frees listeners). */
   destroy(): void;
-  /** List block-level content controls (SDTs), optionally filtered by tag/alias/id/type. */
+  /** List content controls (SDTs) — block and inline, anywhere — optionally filtered. */
   getContentControls(filter?: ContentControlFilter): PMContentControl[];
   /** Scroll the first content control matching `filter` into view. False if none. */
   scrollToContentControl(filter: ContentControlFilter): boolean;
-  /** Replace a control's content by tag with `text`. False if no match; throws if locked. */
+  /**
+   * Replace a control's content by `filter` with `text` (block or inline,
+   * including controls inside table cells). False if no match; throws if locked.
+   */
   setContentControlContent(
     filter: ContentControlFilter,
     text: string,
     options?: { force?: boolean }
   ): boolean;
-  /** Remove a control by tag (or unwrap with `keepContent`). False if no match; throws if locked. */
+  /** Remove a control by `filter` (or unwrap with `keepContent`). False if no match; throws if locked. */
   removeContentControl(
     filter: ContentControlFilter,
     options?: { force?: boolean; keepContent?: boolean }
   ): boolean;
-  /** Set a typed value (dropdown / checkbox / date) on a control by tag. False if no match. */
+  /** Set a typed value (dropdown / checkbox / date) on a control by `filter`. False if no match. */
   setContentControlValue(
     filter: ContentControlFilter,
     value: ContentControlValue,
     options?: { force?: boolean }
   ): boolean;
+  /**
+   * Wrap the current (non-empty, single-paragraph) selection in a new inline
+   * content control carrying `props`. False if there is no editable selection or
+   * it spans block boundaries.
+   */
+  wrapSelectionInContentControl(props?: WrapSelectionProps): boolean;
 };

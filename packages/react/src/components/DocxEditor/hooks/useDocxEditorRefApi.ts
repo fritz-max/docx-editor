@@ -9,8 +9,11 @@ import {
   setContentControlContentTr,
   removeContentControlTr,
   setContentControlValueTr,
+  wrapSelectionInContentControlTr,
+  ContentControlWrapError,
   type SelectionState,
   type PMContentControl,
+  type WrapSelectionProps,
 } from '@eigenpal/docx-editor-core/prosemirror';
 import {
   findInDocument as findInDocumentCore,
@@ -253,6 +256,19 @@ export function useDocxEditorRefApi({
           return true;
         } catch (err) {
           if (err instanceof ContentControlNotFoundError) return false;
+          throw err;
+        }
+      },
+
+      wrapSelectionInContentControl: (props?: WrapSelectionProps): boolean => {
+        const view = pagedEditorRef.current?.getView();
+        if (!view) return false;
+        try {
+          view.dispatch(wrapSelectionInContentControlTr(view.state, props));
+          return true;
+        } catch (err) {
+          // An empty/cross-block selection is a soft miss, not an error.
+          if (err instanceof ContentControlWrapError) return false;
           throw err;
         }
       },

@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, test } from 'bun:test';
-import { EditorState } from 'prosemirror-state';
+import { EditorState, TextSelection } from 'prosemirror-state';
 
 import { singletonManager } from '../schema';
 import {
@@ -15,6 +15,8 @@ import {
   removeContentControlTr,
   setContentControlValueTr,
   setContentControlValueAtPosTr,
+  wrapSelectionInContentControlTr,
+  ContentControlWrapError,
 } from '../contentControls';
 import {
   ContentControlNotFoundError,
@@ -261,5 +263,72 @@ describe('PM content-control addressing', () => {
     const next = state.apply(setContentControlContentTr(state, { tag: 'ph' }, 'Real'));
     expect(next.doc.firstChild!.attrs.showingPlaceholder).toBe(false);
     expect(String(next.doc.firstChild!.attrs.rawPropertiesXml)).not.toContain('showingPlcHdr');
+  });
+
+  test('setContentControlContentTr fills an INLINE control, keeping it inline', () => {
+    const doc = schema.nodes.doc.create(null, [
+      schema.nodes.paragraph.create(null, [
+        schema.text('before '),
+        inlineSdt({ sdtType: 'richText', tag: 'field' }, 'OLD'),
+        schema.text(' after'),
+      ]),
+    ]);
+    const state = EditorState.create({ schema, doc });
+    const next = state.apply(setContentControlContentTr(state, { tag: 'field' }, 'NEW'));
+    const ctrl = findContentControlsInPM(next.doc, { tag: 'field' })[0];
+    expect(ctrl.text).toBe('NEW');
+    expect(next.doc.nodeAt(ctrl.pos)?.type.name).toBe('sdt'); // still inline
+    expect(next.doc.textContent).toBe('before NEW after'); // surrounding text intact
+  });
+
+  test('removeContentControlTr unwraps an INLINE control in place', () => {
+    const doc = schema.nodes.doc.create(null, [
+      schema.nodes.paragraph.create(null, [
+        schema.text('x '),
+        inlineSdt({ sdtType: 'richText', tag: 'field' }, 'KEEP'),
+        schema.text(' y'),
+      ]),
+    ]);
+    const state = EditorState.create({ schema, doc });
+    const unwrapped = state.apply(
+      removeContentControlTr(state, { tag: 'field' }, { keepContent: true })
+    );
+    expect(findContentControlsInPM(unwrapped.doc, { tag: 'field' })).toHaveLength(0);
+    expect(unwrapped.doc.textContent).toBe('x KEEP y'); // content kept, control gone
+  });
+});
+
+describe('wrapSelectionInContentControlTr', () => {
+  function stateWithText(text: string) {
+    const doc = schema.nodes.doc.create(null, [
+      schema.nodes.paragraph.create(null, schema.text(text)),
+    ]);
+    return EditorState.create({ schema, doc });
+  }
+
+  test('wraps the current selection in a new inline control with a fresh id', () => {
+    let state = stateWithText('Pay [INSERT] by Friday');
+    // Select the "[INSERT]" placeholder (offsets within the paragraph + 1 for the
+    // paragraph's open boundary).
+    const start = 1 + 'Pay '.length;
+    const end = start + '[INSERT]'.length;
+    state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, start, end)));
+
+    const next = state.apply(
+      wrapSelectionInContentControlTr(state, { tag: 'company', alias: 'Company', sdtType: 'richText' })
+    );
+    const ctrl = findContentControlsInPM(next.doc, { tag: 'company' })[0];
+    expect(ctrl).toBeDefined();
+    expect(ctrl.text).toBe('[INSERT]');
+    expect(typeof ctrl.id).toBe('number');
+    expect(next.doc.nodeAt(ctrl.pos)?.type.name).toBe('sdt');
+    expect(next.doc.textContent).toBe('Pay [INSERT] by Friday'); // text unchanged, now wrapped
+  });
+
+  test('refuses an empty selection', () => {
+    const state = stateWithText('nothing selected');
+    expect(() => wrapSelectionInContentControlTr(state, { tag: 't' })).toThrow(
+      ContentControlWrapError
+    );
   });
 });

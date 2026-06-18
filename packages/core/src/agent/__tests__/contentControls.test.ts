@@ -67,7 +67,7 @@ describe('findContentControls', () => {
     const inner = findContentControl(doc, { tag: 'inner' });
     expect(inner).toBeDefined();
     expect(inner!.depth).toBeGreaterThan(0); // nested below the body root
-    expect(inner!.path.length).toBe(inner!.depth + 1);
+    expect(inner!.path!.length).toBe(inner!.depth + 1);
   });
 
   test('filter by type narrows to matching controls', async () => {

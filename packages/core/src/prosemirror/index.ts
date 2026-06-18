@@ -163,7 +163,7 @@ export {
 } from './commands';
 export type { TableContextInfo, BorderPreset } from './commands';
 
-/** Block content-control (SDT) discovery + edit on the live PM state. */
+/** Content-control (SDT) discovery + edit on the live PM state (block + inline). */
 export {
   findContentControlsInPM,
   findContentControlPos,
@@ -171,9 +171,12 @@ export {
   removeContentControlTr,
   setContentControlValueTr,
   setContentControlValueAtPosTr,
+  wrapSelectionInContentControlTr,
+  ContentControlWrapError,
   addRepeatingSectionItemTr,
   removeRepeatingSectionItemTr,
   type PMContentControl,
+  type WrapSelectionProps,
 } from './contentControls';
 
 /** Word `w14:paraId` → ProseMirror position before matching paragraph. */

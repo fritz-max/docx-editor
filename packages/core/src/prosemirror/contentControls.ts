@@ -131,26 +131,6 @@ export function findContentControlPos(doc: PMNode, filter: ContentControlFilter)
   return findContentControlsInPM(doc, filter)[0]?.pos ?? null;
 }
 
-/** Locate the first matching blockSdt node + its position in the PM doc. */
-function locateBlockSdt(
-  doc: PMNode,
-  filter: ContentControlFilter
-): { node: PMNode; pos: number } | null {
-  let found: { node: PMNode; pos: number } | null = null;
-  doc.descendants((node, pos) => {
-    if (found) return false;
-    if (
-      node.type.name === 'blockSdt' &&
-      attrsMatch(node.attrs as Record<string, unknown>, filter)
-    ) {
-      found = { node, pos };
-      return false;
-    }
-    return true;
-  });
-  return found;
-}
-
 /** Locate the first matching block or inline SDT node + its position in the PM doc. */
 function locateValueControl(
   doc: PMNode,
@@ -173,10 +153,22 @@ function locateContentControlAtPos(doc: PMNode, pos: number): { node: PMNode; po
   return node && isContentControlNode(node) ? { node, pos } : null;
 }
 
+/** Inline content for a control: text with `\n` rendered as hard breaks. */
+function inlineTextNodes(schema: Schema, text: string): PMNode[] {
+  const hardBreak = schema.nodes.hardBreak;
+  const out: PMNode[] = [];
+  text.split('\n').forEach((segment, i) => {
+    if (i > 0 && hardBreak) out.push(hardBreak.create());
+    if (segment) out.push(schema.text(segment));
+  });
+  return out;
+}
+
 /**
  * Build a transaction that replaces the first matching control's content with
- * `text` (newlines become paragraphs; a `plainText` control stays one
- * paragraph). Throws if nothing matches, the control is content-locked, a typed
+ * `text`. For a block control, newlines become paragraphs (a `plainText`
+ * control stays one paragraph); for an inline control, newlines become hard
+ * breaks. Throws if nothing matches, the control is content-locked, a typed
  * (dropdown/date/…) control, or data-bound (unless `force`). The control's
  * identity/raw props are kept; a `w:showingPlcHdr` placeholder flag is cleared
  * so the new content isn't rendered as placeholder.
@@ -187,7 +179,9 @@ export function setContentControlContentTr(
   text: string,
   options: { force?: boolean } = {}
 ): Transaction {
-  const target = locateBlockSdt(state.doc, filter);
+  // Locate a block OR inline control — inline controls (e.g. a placeholder
+  // wrapped inside a table cell) are first-class here, not just block ones.
+  const target = locateValueControl(state.doc, filter);
   if (!target) throw new ContentControlNotFoundError(filter);
   const attrs = target.node.attrs as Record<string, unknown>;
   if (!options.force && isContentLocked(attrs.lock as SdtProperties['lock'])) {
@@ -201,13 +195,17 @@ export function setContentControlContentTr(
     throw new ContentControlBoundError();
   }
   const { schema } = state;
-  const lines = sdtType === 'plainText' ? [text] : text.split('\n');
-  const paragraphs = lines.map((line) =>
-    schema.nodes.paragraph.create(null, line ? schema.text(line) : null)
-  );
   const from = target.pos + 1;
   const to = target.pos + 1 + target.node.content.size;
-  const tr = state.tr.replaceWith(from, to, paragraphs);
+  // An inline control holds inline content (no paragraphs); a block control
+  // holds paragraphs. Build the right replacement for each.
+  const replacement =
+    target.node.type.name === 'sdt'
+      ? inlineTextNodes(schema, text)
+      : (sdtType === 'plainText' ? [text] : text.split('\n')).map((line) =>
+          schema.nodes.paragraph.create(null, line ? schema.text(line) : null)
+        );
+  const tr = state.tr.replaceWith(from, to, replacement);
   // Clear placeholder state so the written content isn't styled as placeholder.
   // The node's own start position is unaffected by the inner content replace.
   if (attrs.showingPlaceholder || /showingPlcHdr/.test(String(attrs.rawPropertiesXml ?? ''))) {
@@ -233,7 +231,8 @@ export function removeContentControlTr(
   filter: ContentControlFilter,
   options: { force?: boolean; keepContent?: boolean } = {}
 ): Transaction {
-  const target = locateBlockSdt(state.doc, filter);
+  // Block or inline: removing/unwrapping works the same for either node shape.
+  const target = locateValueControl(state.doc, filter);
   if (!target) throw new ContentControlNotFoundError(filter);
   const lock = target.node.attrs.lock as SdtProperties['lock'];
   if (!options.force && isDeletionLocked(lock)) {
@@ -450,4 +449,68 @@ export function removeRepeatingSectionItemTr(state: EditorState, itemPos: number
     throw new RepeatingSectionError('Cannot remove the last item of a repeating section.');
   }
   return state.tr.delete(itemPos, itemPos + item.nodeSize);
+}
+
+// ── wrapping a selection in a new inline control (template authoring) ─────────
+
+/** The current selection can't be wrapped in an inline content control. */
+export class ContentControlWrapError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ContentControlWrapError';
+  }
+}
+
+/** Properties for a control created by wrapping a selection. */
+export interface WrapSelectionProps {
+  tag?: string;
+  alias?: string;
+  sdtType?: SdtType;
+  lock?: SdtProperties['lock'];
+  showingPlaceholder?: boolean;
+}
+
+/** Highest content-control id (block or inline) in the doc, plus one. */
+function nextInlineControlId(doc: PMNode): number {
+  let max = 0;
+  doc.descendants((n) => {
+    if ((n.type.name === 'blockSdt' || n.type.name === 'sdt') && typeof n.attrs.id === 'number') {
+      max = Math.max(max, n.attrs.id as number);
+    }
+    return true;
+  });
+  return max + 1;
+}
+
+/**
+ * Build a transaction that wraps the current (non-empty, single-paragraph)
+ * selection in a new inline content control carrying `props`. The editor-side
+ * template-authoring action — the live counterpart of the headless
+ * `wrapMatchesInContentControls`. A fresh unique `w:id` is minted. Throws
+ * {@link ContentControlWrapError} if the selection is empty or spans block
+ * boundaries (an inline control can't straddle paragraphs).
+ */
+export function wrapSelectionInContentControlTr(
+  state: EditorState,
+  props: WrapSelectionProps = {}
+): Transaction {
+  const { selection, schema } = state;
+  const sdtType = schema.nodes.sdt;
+  if (!sdtType) throw new ContentControlWrapError('Schema has no inline sdt node.');
+  const { $from, $to, from, to, empty } = selection;
+  if (empty) throw new ContentControlWrapError('Cannot wrap an empty selection.');
+  if (!$from.sameParent($to) || !$from.parent.inlineContent) {
+    throw new ContentControlWrapError('Selection must lie within a single paragraph.');
+  }
+  const properties: SdtProperties = {
+    sdtType: props.sdtType ?? 'richText',
+    id: nextInlineControlId(state.doc),
+    tag: props.tag,
+    alias: props.alias,
+    lock: props.lock,
+    showingPlaceholder: props.showingPlaceholder,
+  };
+  const fragment = state.doc.slice(from, to).content;
+  const node = sdtType.create(sdtPropsToAttrs(properties), fragment);
+  return state.tr.replaceWith(from, to, node);
 }

@@ -126,12 +126,17 @@ export {
   getContentControlText,
   setContentControlContent,
   removeContentControl,
+  matchesFilter,
   ContentControlNotFoundError,
   ContentControlLockedError,
   ContentControlTypeError,
   ContentControlBoundError,
   type ContentControlFilter,
   type ContentControlInfo,
+  type FindContentControlsOptions,
+  type ControlLocation,
+  type ControlRegion,
+  type LocationStep,
 } from './agent/contentControls';
 export {
   setContentControlValue,
@@ -139,6 +144,27 @@ export {
   ContentControlValueError,
   type ContentControlValue,
 } from './agent/contentControlValues';
+// Template creation: wrap placeholder text anywhere (body, table cells,
+// headers/footers) in new inline content controls.
+export {
+  wrapMatchesInContentControls,
+  mapParagraphsInDoc,
+  WrapRangeError,
+  type WrapProps,
+  type WrapMatch,
+  type WrapMatchesOptions,
+  type RangeMatcher,
+} from './agent/wrapContentControl';
+export { wrapRangeInParagraph } from './agent/paragraphTextRange';
+// Lower-level control traversal/mutation, for advanced/custom pipelines.
+export {
+  walkControls,
+  walkAllControls,
+  getInlineControlText,
+  type WalkVisit,
+  type WalkControl,
+} from './agent/sdtWalk';
+export { locateFirstControl, applyAtLocation } from './agent/sdtMutate';
 export {
   addRepeatingSectionItem,
   removeRepeatingSectionItem,

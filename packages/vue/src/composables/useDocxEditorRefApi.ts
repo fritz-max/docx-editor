@@ -32,7 +32,10 @@ import {
   setContentControlContentTr,
   removeContentControlTr,
   setContentControlValueTr,
+  wrapSelectionInContentControlTr,
+  ContentControlWrapError,
   type PMContentControl,
+  type WrapSelectionProps,
 } from '@eigenpal/docx-editor-core/prosemirror';
 import {
   ContentControlNotFoundError,
@@ -288,6 +291,19 @@ export function useDocxEditorRefApi(opts: UseDocxEditorRefApiOptions): {
     }
   }
 
+  function wrapSelectionInContentControl(props?: WrapSelectionProps): boolean {
+    const view = opts.editorView.value;
+    if (!view) return false;
+    try {
+      view.dispatch(wrapSelectionInContentControlTr(view.state, props));
+      return true;
+    } catch (err) {
+      // An empty/cross-block selection is a soft miss, not an error.
+      if (err instanceof ContentControlWrapError) return false;
+      throw err;
+    }
+  }
+
   function getPageContent(pageNumber: number) {
     return getPageContentImpl(opts.editorView.value, opts.layout.value, pageNumber);
   }
@@ -333,6 +349,7 @@ export function useDocxEditorRefApi(opts: UseDocxEditorRefApiOptions): {
     setContentControlContent,
     removeContentControl,
     setContentControlValue,
+    wrapSelectionInContentControl,
     applyFormatting: opts.applyFormatting,
     setParagraphStyle: opts.setParagraphStyle,
     insertBreak: opts.insertBreak,

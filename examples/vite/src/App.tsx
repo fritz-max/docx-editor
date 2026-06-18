@@ -24,6 +24,8 @@ import {
 import { ExampleSwitcher } from '../../shared/ExampleSwitcher';
 import { AdapterSwitcher } from '../../shared/AdapterSwitcher';
 import { BrandLogo } from '../../shared/BrandLogo';
+import { ContentControlPanel } from './ContentControlPanel';
+import { TemplateFillPanel } from './TemplateFillPanel';
 
 function extractDocumentText(value: unknown): string {
   if (!value || typeof value !== 'object') return '';
@@ -948,6 +950,12 @@ export function App() {
           }
         />
       </main>
+      {/* Manual test panels for the content-controls feature. Hidden under E2E so
+          the Playwright suite (which drives the same demo) is unaffected.
+          Left: author controls (wrap selection / convert placeholders).
+          Right: fill a template from its generated fields.json. */}
+      {!isE2E && <ContentControlPanel editorRef={editorRef} />}
+      {!isE2E && <TemplateFillPanel editorRef={editorRef} />}
     </div>
   );
 }

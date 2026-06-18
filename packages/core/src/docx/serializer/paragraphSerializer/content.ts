@@ -210,6 +210,10 @@ export function serializeInlineSdt(sdt: InlineSdt): string {
 
   if (props.alias) prParts.push(`<w:alias w:val="${escapeXml(props.alias)}"/>`);
   if (props.tag) prParts.push(`<w:tag w:val="${escapeXml(props.tag)}"/>`);
+  // `w:id` follows `w:tag` in CT_SdtPr's sequence. Emitted from the modeled id
+  // so a programmatically-created control (no captured raw props) still carries
+  // a stable, unique id for `findContentControl({ id })` and Word's own UI.
+  if (props.id != null) prParts.push(`<w:id w:val="${props.id}"/>`);
   if (props.lock && props.lock !== 'unlocked') prParts.push(`<w:lock w:val="${props.lock}"/>`);
   if (props.showingPlaceholder) prParts.push('<w:showingPlcHdr/>');
 
