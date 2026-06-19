@@ -281,6 +281,25 @@ describe('PM content-control addressing', () => {
     expect(next.doc.textContent).toBe('before NEW after'); // surrounding text intact
   });
 
+  test('inline fill preserves the existing run formatting (marks)', () => {
+    const bold = schema.marks.bold;
+    const marked = schema.text('OLD', bold ? [bold.create()] : undefined);
+    const doc = schema.nodes.doc.create(null, [
+      schema.nodes.paragraph.create(null, [
+        schema.text('x '),
+        schema.nodes.sdt.create({ sdtType: 'richText', tag: 'field' }, marked),
+        schema.text(' y'),
+      ]),
+    ]);
+    const state = EditorState.create({ schema, doc });
+    const next = state.apply(setContentControlContentTr(state, { tag: 'field' }, 'NEW'));
+
+    const pos = findContentControlsInPM(next.doc, { tag: 'field' })[0].pos;
+    const child = next.doc.nodeAt(pos)!.firstChild; // the inline control's text node
+    expect(child?.text).toBe('NEW');
+    if (bold) expect(child!.marks.some((m) => m.type === bold)).toBe(true); // bold carried over
+  });
+
   test('removeContentControlTr unwraps an INLINE control in place', () => {
     const doc = schema.nodes.doc.create(null, [
       schema.nodes.paragraph.create(null, [

@@ -31,7 +31,7 @@ import { getParagraphText, getTableText } from './text-utils';
 import {
   walkAllControls,
   getInlineControlText,
-  bodyBlockPath,
+  blockPath,
   type ControlLocation,
   type ControlRegion,
   type WalkVisit,
@@ -78,21 +78,21 @@ export interface ContentControlInfo {
   dataBinding?: SdtDataBinding;
   /** Plain text of the control's content (paragraphs/tables/nested controls flattened). */
   text: string;
-  /** True for an inline (run-level) control, false for a block-level control. */
-  inline: boolean;
+  /** Whether the control is block-level (`blockSdt`) or inline (run-level `sdt`). */
+  kind: 'block' | 'inline';
   /**
    * Structured, unambiguous address across body/headers/footers/tables/inline.
    * This is the address mutators replay to edit exactly this control.
    */
   location: ControlLocation;
   /**
-   * Back-compat block-index path from the document body to this control.
-   * Top-level controls are `[i]`; a control nested inside the i-th body block's
-   * content is `[i, j]`, and so on. Present ONLY for body controls reachable by
-   * pure block indices (the set the original API discovered); `undefined` for
-   * inline, in-cell, or header/footer controls — use {@link location} instead.
+   * Block-index path to the control (the block-level steps of {@link location}).
+   * For a body block control this is the original `[i]` / `[i, j]` path; for an
+   * inline or in-cell control it is the block path to the containing block. The
+   * exact in-paragraph / in-cell position lives in {@link location} — use that
+   * to address a control unambiguously.
    */
-  path?: number[];
+  path: number[];
   /** Nesting depth (0 = direct child of the body / not inside another control). */
   depth: number;
 }
@@ -144,9 +144,9 @@ function infoOf(visit: WalkVisit): ContentControlInfo {
     dateFormat: p.dateFormat,
     dataBinding: p.dataBinding,
     text,
-    inline: visit.control.kind === 'inline',
+    kind: visit.control.kind,
     location: visit.location,
-    path: bodyBlockPath(visit.location),
+    path: blockPath(visit.location),
     depth: visit.depth,
   };
 }
@@ -337,25 +337,43 @@ function toBlocks(
   return replacement.split('\n').map(paragraph);
 }
 
-/** A run carrying `text`, with `\n` turned into line breaks (inline can't hold paragraphs). */
-function runFromString(text: string): Run {
+/** A run carrying `text` (and optional `formatting`), with `\n` → line breaks. */
+function runFromString(text: string, formatting?: Run['formatting']): Run {
   const content: RunContent[] = [];
   text.split('\n').forEach((seg, i) => {
     if (i > 0) content.push({ type: 'break' });
     if (seg) content.push({ type: 'text', text: seg, preserveSpace: true });
   });
-  return { type: 'run', content };
+  return formatting ? { type: 'run', content, formatting } : { type: 'run', content };
+}
+
+/** Formatting of the first text-bearing run in an inline control, to keep it on fill. */
+function firstRunFormatting(sdt: InlineSdt): Run['formatting'] {
+  for (const item of sdt.content) {
+    if (item.type === 'run' && item.content.some((c) => c.type === 'text')) {
+      return item.formatting;
+    }
+    if (item.type === 'hyperlink') {
+      const run = item.children.find((c) => c.type === 'run');
+      if (run && run.type === 'run') return run.formatting;
+    }
+  }
+  return undefined;
 }
 
 /**
  * Coerce a replacement into inline content for an inline control. A string
  * becomes a single run (newlines → breaks; an inline control cannot hold
- * paragraphs). Block input is flattened to its text, since blocks can't live
- * inside a run-level control.
+ * paragraphs), carrying `formatting` so the filled value keeps the placeholder's
+ * look. Block input is flattened to its text, since blocks can't live inside a
+ * run-level control.
  */
-function toInlineContent(replacement: string | BlockContent[]): InlineSdt['content'] {
+function toInlineContent(
+  replacement: string | BlockContent[],
+  formatting?: Run['formatting']
+): InlineSdt['content'] {
   const text = typeof replacement === 'string' ? replacement : blocksText(replacement);
-  return [runFromString(text)];
+  return [runFromString(text, formatting)];
 }
 
 export type ControlOp = (control: BlockSdt) => BlockContent[];
@@ -444,7 +462,11 @@ export function setContentControlContent(
   if (located.control.kind === 'inline') {
     return applyAtLocation(doc, located.location, {
       inline: (control) => [
-        { ...control, properties: nextProps, content: toInlineContent(replacement) },
+        {
+          ...control,
+          properties: nextProps,
+          content: toInlineContent(replacement, firstRunFormatting(control)),
+        },
       ],
     });
   }

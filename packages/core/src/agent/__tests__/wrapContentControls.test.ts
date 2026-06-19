@@ -41,10 +41,10 @@ describe('discovery: inline controls in body (synthetic fixture)', () => {
     const all = findContentControls(doc);
     // 5 inline SDTs in this fixture, all checkboxes.
     expect(all.length).toBe(5);
-    expect(all.every((c) => c.inline)).toBe(true);
+    expect(all.every((c) => c.kind === 'inline')).toBe(true);
     expect(all.every((c) => c.sdtType === 'checkbox')).toBe(true);
-    // Inline controls have no back-compat block path.
-    expect(all.every((c) => c.path === undefined)).toBe(true);
+    // Every control still carries a block-index path (to its containing block).
+    expect(all.every((c) => Array.isArray(c.path))).toBe(true);
   });
 
   test('includeInline:false restores the old block-only behavior', async () => {
@@ -62,7 +62,7 @@ describe('discovery: inline controls inside table cells (real template)', () => 
     expect(checkboxes.length).toBeGreaterThanOrEqual(3);
     // Every one of them must be inline and addressed through a table cell —
     // exactly the controls the old body-block-only API reported as "not found".
-    expect(checkboxes.every((c) => c.inline)).toBe(true);
+    expect(checkboxes.every((c) => c.kind === 'inline')).toBe(true);
     expect(checkboxes.some((c) => isInCell(c.location))).toBe(true);
   });
 });
@@ -99,7 +99,7 @@ describe('wrap: turn bracketed placeholders into fillable controls (real templat
     // A specific placeholder is now an addressable control carrying its text.
     const insert = afterTrip.find((c) => c.text === '[INSERT]');
     expect(insert).toBeDefined();
-    expect(insert!.inline).toBe(true);
+    expect(insert!.kind).toBe('inline');
   });
 
   test('does not disturb the controls the document already had', async () => {
@@ -203,7 +203,7 @@ describe('back-compat: block controls keep their path/depth', () => {
     const doc = await load('block-sdt-comprehensive.docx');
     const all = findContentControls(doc);
     expect(all.length).toBe(11);
-    expect(all.every((c) => !c.inline)).toBe(true);
+    expect(all.every((c) => c.kind === 'block')).toBe(true);
     // Body block controls retain the block-index path.
     expect(all.every((c) => Array.isArray(c.path))).toBe(true);
   });

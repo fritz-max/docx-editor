@@ -8,7 +8,7 @@
  */
 
 import type { EditorState, Transaction } from 'prosemirror-state';
-import type { Node as PMNode, Schema } from 'prosemirror-model';
+import type { Node as PMNode, Mark, Schema } from 'prosemirror-model';
 
 import {
   ContentControlNotFoundError,
@@ -153,22 +153,50 @@ function locateContentControlAtPos(doc: PMNode, pos: number): { node: PMNode; po
   return node && isContentControlNode(node) ? { node, pos } : null;
 }
 
-/** Inline content for a control: text with `\n` rendered as hard breaks. */
-function inlineTextNodes(schema: Schema, text: string): PMNode[] {
+/** Marks of the first text leaf inside `node` (so a filled inline control keeps its formatting). */
+function firstTextMarks(node: PMNode): readonly Mark[] | undefined {
+  let marks: readonly Mark[] | undefined;
+  node.descendants((n) => {
+    if (marks) return false;
+    if (n.isText) {
+      marks = n.marks;
+      return false;
+    }
+    return true;
+  });
+  return marks;
+}
+
+/**
+ * Inline nodes for filling an inline (`sdt`) control with `text`, carrying the
+ * existing content's marks so the filled value keeps the placeholder's
+ * formatting (font, bold, …). A `plainText` control becomes a single text node;
+ * a `richText` control turns `\n` into a `hardBreak`. Empty text → no content.
+ */
+function inlineTextNodes(
+  schema: Schema,
+  text: string,
+  sdtType: SdtType,
+  marks: readonly Mark[] | undefined
+): PMNode[] {
+  if (!text) return [];
+  if (sdtType === 'plainText' || !text.includes('\n')) return [schema.text(text, marks)];
   const hardBreak = schema.nodes.hardBreak;
   const out: PMNode[] = [];
-  text.split('\n').forEach((segment, i) => {
+  text.split('\n').forEach((line, i) => {
     if (i > 0 && hardBreak) out.push(hardBreak.create());
-    if (segment) out.push(schema.text(segment));
+    if (line) out.push(schema.text(line, marks));
   });
   return out;
 }
 
 /**
  * Build a transaction that replaces the first matching control's content with
- * `text`. For a block control, newlines become paragraphs (a `plainText`
- * control stays one paragraph); for an inline control, newlines become hard
- * breaks. Throws if nothing matches, the control is content-locked, a typed
+ * `text` — block OR inline. For a block control, newlines become paragraphs (a
+ * `plainText` control stays one paragraph); for an inline control the text is
+ * written as inline runs that carry the existing content's formatting, with
+ * `\n` as a line break (a `plainText` inline control gets a single text node).
+ * Throws if nothing matches, the control is content-locked, a typed
  * (dropdown/date/…) control, or data-bound (unless `force`). The control's
  * identity/raw props are kept; a `w:showingPlcHdr` placeholder flag is cleared
  * so the new content isn't rendered as placeholder.
@@ -201,7 +229,7 @@ export function setContentControlContentTr(
   // holds paragraphs. Build the right replacement for each.
   const replacement =
     target.node.type.name === 'sdt'
-      ? inlineTextNodes(schema, text)
+      ? inlineTextNodes(schema, text, sdtType, firstTextMarks(target.node))
       : (sdtType === 'plainText' ? [text] : text.split('\n')).map((line) =>
           schema.nodes.paragraph.create(null, line ? schema.text(line) : null)
         );

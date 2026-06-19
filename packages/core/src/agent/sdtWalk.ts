@@ -199,18 +199,15 @@ export function walkAllControls(
 }
 
 /**
- * Back-compat body-block path: the block-index path the original walker
- * produced, valid ONLY for body controls reachable purely through block /
- * sdtContent steps (i.e. exactly the set the old API discovered). Returns
- * `undefined` for inline, in-cell, or header/footer controls.
+ * Block-index path to a control: the indices of the `block`-level steps in
+ * `location.steps`. For a body block control this is the original back-compat
+ * path (`[i]`, `[i, j]`, …); for an inline or in-cell control it is the block
+ * path to the containing block. The exact in-paragraph / in-cell coordinates
+ * live in `location.steps` — use those (or the whole {@link ControlLocation}) to
+ * address a control unambiguously.
  */
-export function bodyBlockPath(location: ControlLocation): number[] | undefined {
-  if (location.region.kind !== 'body') return undefined;
-  const path: number[] = [];
-  for (const step of location.steps) {
-    if (step.kind === 'block') path.push(step.index);
-    else if (step.kind === 'sdtContent') continue;
-    else return undefined; // a cell or inline step → not a pure block path
-  }
-  return path;
+export function blockPath(location: ControlLocation): number[] {
+  return location.steps
+    .filter((s): s is Extract<LocationStep, { kind: 'block' }> => s.kind === 'block')
+    .map((s) => s.index);
 }

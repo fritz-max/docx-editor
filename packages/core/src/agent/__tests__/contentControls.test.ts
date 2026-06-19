@@ -67,7 +67,7 @@ describe('findContentControls', () => {
     const inner = findContentControl(doc, { tag: 'inner' });
     expect(inner).toBeDefined();
     expect(inner!.depth).toBeGreaterThan(0); // nested below the body root
-    expect(inner!.path!.length).toBe(inner!.depth + 1);
+    expect(inner!.path.length).toBe(inner!.depth + 1);
   });
 
   test('filter by type narrows to matching controls', async () => {
@@ -282,5 +282,49 @@ describe('round-2 write guards', () => {
   test('refuses free-text replacement of a group control unless forced', () => {
     const doc = docWith({ sdtType: 'group', tag: 'g' });
     expect(() => setContentControlContent(doc, { tag: 'g' }, 'x')).toThrow(ContentControlTypeError);
+  });
+});
+
+describe('inline content controls (headless)', () => {
+  function inlineDoc(formatting: Record<string, unknown>): Document {
+    return {
+      package: {
+        document: {
+          content: [
+            {
+              type: 'paragraph',
+              content: [
+                { type: 'run', content: [{ type: 'text', text: 'x ' }] },
+                {
+                  type: 'inlineSdt',
+                  properties: { sdtType: 'richText', tag: 'inl' },
+                  content: [{ type: 'run', formatting, content: [{ type: 'text', text: 'OLD' }] }],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    } as unknown as Document;
+  }
+
+  test('discovers an inline control and fills it, preserving the run formatting', () => {
+    const doc = inlineDoc({ bold: true, italic: true });
+    const info = findContentControl(doc, { tag: 'inl' })!;
+    expect(info).toBeDefined();
+    expect(info.kind).toBe('inline');
+    expect(info.text).toBe('OLD');
+
+    const filled = setContentControlContent(doc, { tag: 'inl' }, 'NEW');
+    const para = filled.package.document.content[0];
+    const sdt = para.type === 'paragraph' ? para.content.find((c) => c.type === 'inlineSdt') : undefined;
+    expect(sdt?.type).toBe('inlineSdt');
+    const run = sdt?.type === 'inlineSdt' ? sdt.content[0] : undefined;
+    expect(run?.type).toBe('run');
+    if (run?.type === 'run') {
+      expect(run.content.map((c) => ('text' in c ? c.text : '')).join('')).toBe('NEW');
+      expect(run.formatting?.bold).toBe(true); // placeholder formatting carried onto the fill
+      expect(run.formatting?.italic).toBe(true);
+    }
   });
 });
